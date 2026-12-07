@@ -1,0 +1,13 @@
+{
+  "name": "@dsh-external/dsh-local-tool-router",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json"
+  },
+  "description": "本地模型专用工具路由器：系统核心工具直连，插件工具按需检索 + 转发执行，把 system prompt 的工具定义从 ~91K 压到 ~10K。",
+  "license": "UNLICENSED"
+}

@@ -1,0 +1,23 @@
+# 大文件与本地产物不入库
+*.basalt
+*.gguf
+*.safetensors
+*.bin
+models/
+logs/
+*.log
+*.log.err
+
+# 本机脚本产物
+scripts/logs/
+
+# OS / 编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# Node（插件开发时）
+node_modules/
+*.tgz

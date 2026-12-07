@@ -1,0 +1,48 @@
+# dsh-qwen4-basalt 自装配补丁
+# Qwen4-35B-A3B（Basalt 引擎）专属：启停 / 调参 / 监控 / DSH 适配
+# 注意：LLM 路由由 profile 的 llm-pi-ai providers.qwen4 声明，
+#       本插件负责进程托管 + 参数 + 监控 + 工具，不抢 provider 注册。
+- insert:
+    - id: dsh-qwen4-basalt
+      name: '@dsh-external/dsh-qwen4-basalt'
+      config:
+        # 三处路径从环境变量取，避免把本机路径写进仓库：
+        #   BASALT_HOME    引擎解压目录（含 bin/basalt.exe 与 venv/）
+        #   BASALT_PYTHON  引擎自带 Python（BASALT_HOME/venv/Scripts/python.exe）
+        #   QWEN4_PACK     .basalt 模型文件完整路径
+        engineDir: !!js process.env.BASALT_HOME ?? ""
+        engineSubdir: 'v0.7.1/basalt-v0.7.1-windows-x64'
+        pythonExe: !!js process.env.BASALT_PYTHON ?? ""
+        packPath: !!js process.env.QWEN4_PACK ?? ""
+        baseURL: 'http://127.0.0.1:8080/v1'
+        displayName: 'Qwen4-35B (工具精简·省上下文)'
+        registerAdapter: true
+        autoStart: false
+        # 工具路由白名单：本地模型只喂这些，其余 schema 不进上下文（云端模型不受影响）。
+        # 精确名 + `前缀*` 通配；置空数组 = 不过滤。
+        #
+        # 关于 ops_*：这里**保留**。工具精简只在「精简模式（preset-lite）」里由
+        # dsh-local-tool-router 负责，标准 / 逆向模式仍要能用 ops 工具。
+        # 精简模式之所以能挡掉 ops，是因为 router 的 allow 白名单里没有它们，
+        # 与本文件的 toolAllow 无关。
+        toolAllow:
+          - bash
+          - pwsh
+          - read
+          - write
+          - edit
+          - glob
+          - grep
+          - skill
+          - todo_write
+          - ops_bash
+          - ops_read_files
+          - ops_discover_tools
+          - kitty_ce
+          - kitty_km
+          - kitty_patch
+          - kitty_dump
+          - kitty_status
+          - kitty_selftest
+          - kitty_ida
+          - kitty_ghidra
