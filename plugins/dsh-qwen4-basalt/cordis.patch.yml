@@ -10,7 +10,7 @@
         engineSubdir: 'v0.7.3/basalt-v0.7.3-windows-x64'
         pythonExe: 'D:/BaiduNetdiskDownload/Local-AI/engines/basalt/venv/Scripts/python.exe'
         packPath: 'D:/BaiduNetdiskDownload/Local-AI/models/qwen4-basalt-unc/Qwen4-35B-A3B-Uncensored.basalt'
-        baseURL: 'http://127.0.0.1:8080/v1'
+        baseURL: 'http://127.0.0.1:18080/v1'
         displayName: 'Qwen4-35B (工具精简·省上下文)'
         registerAdapter: true
         autoStart: false

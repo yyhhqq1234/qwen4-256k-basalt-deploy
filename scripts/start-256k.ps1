@@ -17,7 +17,7 @@
 param(
     [string]$BasaltHome = $env:BASALT_HOME,
     [string]$ModelPath  = $env:QWEN4_PACK,
-    [int]$Port          = 8080,
+    [int]$Port          = 18080,
     [string]$ListenHost = '127.0.0.1'
 )
 

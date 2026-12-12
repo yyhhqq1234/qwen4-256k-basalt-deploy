@@ -85,7 +85,7 @@ pwsh -File scripts/start-256k.ps1
 ```powershell
 & "$ROOT\bin\basalt.exe" serve $PACK `
     --python "$ROOT\venv\Scripts\python.exe" `
-    --host 127.0.0.1 --port 8080 `
+    --host 127.0.0.1 --port 18080 `
     --kv int8 --max-context 262144 --ple-io direct `
     --spec 8 --drafter dflash2 --max-running 1 `
     --expert-cache 4400 --resident-experts --resident-budget-gib 8 `
@@ -95,16 +95,16 @@ pwsh -File scripts/start-256k.ps1
 ```
 
 > ⚠️ **必须用 `serve <PACK>` 子命令形式。**
-> 老语法 `--serve --model <PACK>` 不监听端口 —— 进程能起、`READY` 也打印，但 `8080` 始终 CLOSED。
+> 老语法 `--serve --model <PACK>` 不监听端口 —— 进程能起、`READY` 也打印，但 `18080` 始终 CLOSED。
 
 ### 3. 验证
 
 ```powershell
 # 服务就绪
-Invoke-RestMethod 'http://127.0.0.1:8080/v1/models'
+Invoke-RestMethod 'http://127.0.0.1:18080/v1/models'
 
 # 资源分配（显存分块 / 专家 slot / SSD 溢出）
-Invoke-RestMethod 'http://127.0.0.1:8080/metrics' | ConvertTo-Json -Depth 6
+Invoke-RestMethod 'http://127.0.0.1:18080/metrics' | ConvertTo-Json -Depth 6
 
 # 每轮真实速度（引擎自采样，比 HTTP 往返准）
 Get-Content <logfile> | Select-String '\[server\] s1 done'

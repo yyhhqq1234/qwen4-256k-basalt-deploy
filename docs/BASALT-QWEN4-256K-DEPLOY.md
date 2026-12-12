@@ -124,7 +124,7 @@ $PY   = '<BASALT_HOME>\venv\Scripts\python.exe'
 
 & "$ROOT\bin\basalt.exe" serve $PACK `
     --python $PY `
-    --host 127.0.0.1 --port 8080 `
+    --host 127.0.0.1 --port 18080 `
     --kv int8 `
     --max-context 262144 `
     --ple-io direct `
@@ -141,7 +141,7 @@ $PY   = '<BASALT_HOME>\venv\Scripts\python.exe'
 
 > ⚠️ **必须用 `serve <PACK>` 子命令形式。**
 > 老语法 `--serve --model <PACK>` 在这版引擎里**不会监听端口**，
-> 进程能起、`READY` 也能打印，但 `8080` 始终 CLOSED。这是实测踩的坑。
+> 进程能起、`READY` 也能打印，但 `18080` 始终 CLOSED。这是实测踩的坑。
 
 ### 逐项解释
 
@@ -321,7 +321,7 @@ SSD    997 / 10240 个专家（2.47 GiB）  ·  pcie=0.0%（不在关键路径�
 ### 精确值从哪读
 
 ```powershell
-$m = Invoke-RestMethod 'http://127.0.0.1:8080/metrics'
+$m = Invoke-RestMethod 'http://127.0.0.1:18080/metrics'
 $m.hardware.gpus[0].vram_parts    # experts / kv / other 三块
 $m.engine.expert_slots            # 实际 slot 数
 $m.engine.spill                   # 溢出到 SSD 的专家
@@ -760,7 +760,7 @@ ctx.effect(() => ctx.tools.register({
 
 | 症状 | 原因 | 解决 |
 |---|---|---|
-| `8080` 端口 CLOSED 但进程活着 | 用了 `--serve --model` 老语法 | 改 `basalt serve <PACK>` |
+| `18080` 端口 CLOSED 但进程活着 | 用了 `--serve --model` 老语法 | 改 `basalt serve <PACK>` |
 | `RAM ran out loading` | `expertCache` 或 `residentBudgetGib` 太大 | 降到 3900 / 8 |
 | `--resident-budget-gib X too high; max Y` | 引擎按空闲 RAM 自算 | 取 `Y - 0.8` 作为安全值 |
 | 模型选择器崩 / provider 全消失 | 两处同时声明同一 provider | 只让 adapter 注册，pi-ai 里删掉 |
@@ -775,10 +775,10 @@ ctx.effect(() => ctx.tools.register({
 
 ```powershell
 # 服务是否活着
-Invoke-RestMethod 'http://127.0.0.1:8080/v1/models'
+Invoke-RestMethod 'http://127.0.0.1:18080/v1/models'
 
 # 完整指标（显存分块 / 专家分布 / 溢出）
-Invoke-RestMethod 'http://127.0.0.1:8080/metrics' | ConvertTo-Json -Depth 6
+Invoke-RestMethod 'http://127.0.0.1:18080/metrics' | ConvertTo-Json -Depth 6
 
 # 启动日志的关键行
 Get-Content <logfile> | Select-String 'placed|loaded|kv |error|stopped|warning'

@@ -27,7 +27,7 @@ const DEFAULT_PARAMS = {
   profile: 'balanced',
   packPath: 'D:/BaiduNetdiskDownload/Local-AI/models/qwen4-basalt-unc/Qwen4-35B-A3B-Uncensored.basalt',
   pythonExe: 'D:/BaiduNetdiskDownload/Local-AI/engines/basalt/venv/Scripts/python.exe',
-  port: 8080,
+  port: 18080,
   maxContext: 262144,
   kv: 'int8',
   pleIo: 'direct',
@@ -197,7 +197,7 @@ class Qwen4Manager {
     const detected = cfg.engineSubdir || detectEngineSubdir(this.engineDir)
     if (!detected) throw new Error(`engines/basalt 下找不到可用的 basalt.exe（engineDir=${this.engineDir}）`)
     this.engineSubdir = detected
-    this.baseURL = cfg.baseURL || 'http://127.0.0.1:8080/v1'
+    this.baseURL = cfg.baseURL || 'http://127.0.0.1:18080/v1'
     this.cfgPack = cfg.packPath
     this.cfgPy = cfg.pythonExe
     this.configDir = join(this.engineDir, 'config')
@@ -494,7 +494,7 @@ class Qwen4Manager {
     const maxContext = 262144
     return {
       profile: 'balanced',
-      port: 8080,
+      port: 18080,
       maxContext,
       kv: 'int8',
       pleIo: 'direct',
@@ -821,7 +821,7 @@ export function apply(ctx, config = {}) {
     description: 'Qwen4 引擎一键启停：action=start|stop|restart|status。可同时传任意参数（port/maxContext/kv/spec/expertCache/residentBudgetGib…），start/restart 会先落盘再生效。',
     parameters: {
       action: { type: 'string', required: true, description: 'start | stop | restart | status' },
-      port: { type: 'number', description: '端口（默认 8080）' },
+      port: { type: 'number', description: '端口（默认 18080）' },
       maxContext: { type: 'number', description: '上下文（默认 262144）' },
       kv: { type: 'string', description: 'KV 量化：int8（默认）| fp16 | nvfp4 | q4_0 | k8v4' },
       pleIo: { type: 'string', description: 'n-gram 表读取：direct（默认，走 SSD）| ram' },
