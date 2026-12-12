@@ -33,7 +33,7 @@ const DEFAULT_PARAMS = {
   pleIo: 'direct',
   spec: 8,
   drafter: 'dflash2',
-  expertCache: 3900,
+  expertCache: 4400,
   residentBudgetGib: 8,
   ramReserveMib: 4096,
   vramReserveMib: 384,
@@ -49,11 +49,12 @@ const DEFAULT_PARAMS = {
   extraArgs: '',
 }
 
-/** 三档预设：改 profile 时覆盖这三项，其余保持用户值 */
+/** 三档预设：改 profile 时覆盖这三项，其余保持用户值
+ *  ramReserveMib 一律 ≤1024：0.7.x 在空闲 RAM 高时会把 4096+8 判成超预算、拒绝启动 */
 const PROFILE_PRESETS = {
-  safe:     { expertCache: 3200, residentBudgetGib: 8, ramReserveMib: 6144 },
-  balanced: { expertCache: 3900, residentBudgetGib: 8, ramReserveMib: 4096 },
-  fast:     { expertCache: 4400, residentBudgetGib: 8, ramReserveMib: 3072 },
+  safe:     { expertCache: 3200, residentBudgetGib: 8, ramReserveMib: 1024 },
+  balanced: { expertCache: 4400, residentBudgetGib: 8, ramReserveMib: 1024 },
+  fast:     { expertCache: 4500, residentBudgetGib: 8, ramReserveMib: 1024 },
 }
 
 /** 参数域校验（越界直接拒绝，避免把引擎启动成必崩的配置） */
@@ -482,7 +483,7 @@ class Qwen4Manager {
     const ram = Number(ramGB) || 31.5
     // 显存：扣掉 dense/运行/KV后按 1.69 MB/blob 折算；12 GB 档按实测钉在 3900
     const raw = Math.round(((vram - 3500) / 1.69) / 100) * 100
-    const expertCache = vram <= 13000 ? 3900 : Math.max(2000, Math.min(10240, raw))
+    const expertCache = vram <= 13000 ? 4400 : Math.max(2000, Math.min(10240, raw))
     // 系统内存：分段（实测 31.5 GB → 8 可用、9 崩）
     let residentBudgetGib
     if (ram >= 60) residentBudgetGib = 14
@@ -729,7 +730,7 @@ export function apply(ctx, config = {}) {
             recommended,
             current: manager.readParams(),
             notes: [
-              'expertCache 12GB 档实测钉 3900（vram_free 1404 MiB）；4400 会挤爆（带宽 382→23 GB/s）',
+              'expertCache 12GB 档实测钉 4400（vram_free 964 MiB，SSD 997）；4500 亦可（796 MiB）',
               'residentBudgetGib 分段：<28GB→3 / 28-44→8 / 44-60→9 / ≥60→14（31.5GB 取 8 实测稳，9 被引擎拒）',
               'kv=int8 是 12GB 卡的默认；pleIo=direct 让 19 GiB n-gram 表留在 SSD，不吃 RAM',
             ],

@@ -6,7 +6,7 @@
 #   · VRAM 9.81 / 11.94 GiB，RAM 26.38 / 31.47 GiB
 #
 # 调参经验（都是实测踩出来的，别随手改）：
-#   · expertCache 3900 是本机上限（4400 会挤爆：带宽 382→23 GB/s、9 tok/s）；--ram-reserve-mib 必须 ≤1024
+#   · expertCache 4400 是实测最优（vram_free 964 MiB，SSD 997）；4500 亦可；--ram-reserve-mib 必须 ≤1024
 #   · residentBudgetGib 9 → 引擎拒绝（按空闲 RAM 自算，实测 max 8.8）
 #   · --spec 对 DFlash2 无效：官方说它一次草拟 7 token，传 5 或 8 都一样
 #   · --vram-reserve-mib 384 是安全下限（官方最低 256，默认 700 太保守）
@@ -70,7 +70,7 @@ $args = @(
     '--spec', '8',
     '--drafter', 'dflash2',
     '--max-running', '1',
-    '--expert-cache', '3900',
+    '--expert-cache', '4400',
     '--resident-experts',
     '--resident-budget-gib', '8',
     '--ram-reserve-mib', '1024',

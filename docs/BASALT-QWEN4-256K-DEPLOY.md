@@ -102,7 +102,7 @@ Qwen4-35B-A3B 是 **256 专家 top-8** 架构：
   "pleIo": "direct",
   "spec": 8,
   "drafter": "dflash2",
-  "expertCache": 3900,
+  "expertCache": 4400,
   "residentBudgetGib": 8,
   "ramReserveMib": 1024,
   "vramReserveMib": 384,
@@ -132,7 +132,7 @@ $PY   = '<BASALT_HOME>\venv\Scripts\python.exe'
     --prefill-cpu-share 0.55 `
     --spec 8 --drafter dflash2 `
     --max-running 1 `
-    --expert-cache 3900 `
+    --expert-cache 4400 `
     --resident-experts --resident-budget-gib 8 `
     --ram-reserve-mib 1024 --vram-reserve-mib 384 `
     --totals-file "$PWD\_work\qwen4-totals.json" `
@@ -155,7 +155,7 @@ $PY   = '<BASALT_HOME>\venv\Scripts\python.exe'
 | `--prefill-cpu-share 0.55` | 0.55 | `basalt-probe` 实测：0.55/0.50 比默认 0.60 快 33–40%（prompt 阶段让 CPU 分担部分专家） |
 | `--drafter dflash2` | DFlash 2 | 单卡默认最优；官方速度表：对话 445 / 结构化 1080 vs MTP 392 / 529（RTX 5090） |
 | `--spec 8` | 8 | **对 DFlash2 无实际作用**（见死路 #3），写 8 只是为了对齐官方默认 |
-| `--expert-cache 3900` | 3900 slot | 每 slot ≈ 1.69 MiB → 6.43 GiB（vram_free 1404 MiB，SSD 专家 1797→1497）。**4400 会挤爆**（带宽 382→23 GB/s、decode 9 tok/s），**4600+ 引擎直接拒**（死路 #1） |
+| `--expert-cache 4400` | 4400 slot | 每 slot ≈ 1.69 MiB → 7.25 GiB（vram_free 964 MiB，SSD 专家 1797→997）；4500 亦可（vram_free 796）。4600+ 曾报 "only 4535 fit" |
 | `--resident-budget-gib 8` | 8 GiB | **9 会被引擎拒绝**（死路 #2），引擎按当时空闲 RAM 自算上限 |
 | `--vram-reserve-mib 384` | 384 | 官方最低 256；384 是实测安全值，比默认 700 多榨出约 300 MB 给专家缓存 |
 | `--ram-reserve-mib 1024` | 1 GiB | 0.7.x 必须 ≤1024：4096 在空闲 RAM 高时会被判超预算、直接拒绝启动 |
@@ -211,15 +211,15 @@ basalt serve: elastic KV: 4096 cells backed per session,
 ### 资源占用（256K 配置满载时）
 
 ```
-VRAM   10.29 / 11.94 GiB   (vram_free 1404 MiB)
-  ├─ experts  6.43 GiB   (3900 slot × 1.69 MiB)
+VRAM   10.29 / 11.94 GiB   (vram_free 964 MiB)
+  ├─ experts  7.25 GiB   (4400 slot × 1.69 MiB)
   ├─ other    3.83 GiB   (dense_i8 1.32 + image encoder 0.84 + native head 0.47 + 缓冲)
   └─ kv       0.05 GiB   (elastic，仅 4096 cells 常驻)
 
 RAM   26.4 / 31.47 GiB
   └─ resident experts  8.84 GiB
 
-SSD   1497 / 10240 个专家（2.47 GiB）  ·  pcie=0.0%（不在关键路径）
+SSD    997 / 10240 个专家（2.47 GiB）  ·  pcie=0.0%（不在关键路径）
 ```
 
 ### 冷启动耗时
@@ -243,7 +243,7 @@ SSD   1497 / 10240 个专家（2.47 GiB）  ·  pcie=0.0%（不在关键路径�
 ```
 
 **原因：显存被专家缓存吃满后，KV 与运行时缓冲只能反复腾挪，整卡带宽崩掉。**
-**安全上限：`expertCache 3900` + `residentBudgetGib 8`（vram_free 仍有 1404 MiB）。**
+**安全上限：`expertCache 4400` + `residentBudgetGib 8`（vram_free 仍有 1404 MiB）。**
 
 ### ❌ 死路 2：`residentBudgetGib` 设 9
 

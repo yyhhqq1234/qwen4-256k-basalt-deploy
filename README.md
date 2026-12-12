@@ -25,7 +25,7 @@
 
 ```
 --max-context     262144     # 256K
---expert-cache    3900       # ≈ 6.43 GiB VRAM 专家（4400 会挤爆）
+--expert-cache    4400       # ≈ 7.25 GiB VRAM 专家（4500 亦可）
 --resident-budget-gib 8      # ≈ 8.84 GiB RAM 专家（9 会被引擎拒绝）
 --ram-reserve-mib 1024       # 0.7.x 必须 ≤1024，4096 会被判超预算
 --vram-reserve-mib 384       # 默认 700 太保守
@@ -88,7 +88,7 @@ pwsh -File scripts/start-256k.ps1
     --host 127.0.0.1 --port 8080 `
     --kv int8 --max-context 262144 --ple-io direct `
     --spec 8 --drafter dflash2 --max-running 1 `
-    --expert-cache 3900 --resident-experts --resident-budget-gib 8 `
+    --expert-cache 4400 --resident-experts --resident-budget-gib 8 `
     --ram-reserve-mib 1024 --vram-reserve-mib 384 `
     --ple-row-cache 4000000 --ple-inflight 512 --prefill-cpu-share 0.55 `
     --vision dynamic
@@ -131,15 +131,15 @@ Get-Content <logfile> | Select-String '\[server\] s1 done'
 **资源占用：**
 
 ```
-VRAM  10.29 / 11.94 GiB（vram_free 1404 MiB）
-  ├─ experts  6.43 GiB   (3900 slot × 1.69 MiB)
+VRAM  10.29 / 11.94 GiB（vram_free 964 MiB）
+  ├─ experts  7.25 GiB   (4400 slot × 1.69 MiB)
   ├─ other    3.83 GiB   (dense_i8 1.32 + image encoder 0.84 + head 0.47 + 缓冲)
   └─ kv       0.05 GiB   (elastic，仅 4096 cells 常驻)
 
 RAM   26.38 / 31.47 GiB
   └─ resident experts  8.84 GiB
 
-SSD   1497 / 10240 个专家（2.47 GiB）· pcie=0.0%（不在关键路径）
+SSD    997 / 10240 个专家（1.64 GiB）· pcie=0.0%（不在关键路径）
 ```
 
 ---
