@@ -820,9 +820,18 @@ dsh-ops-discovery: enabled: false              # 关掉 ops_discover_tools
 
 **新会话的第一条消息仍是全量工具。**
 
-### 4. `--spec` 对 DFlash2 无效
+### 4. `--spec` / `--drafter` 实测（0.7.3，4400 槽，60K 上下文）
 
-**固定 7-token block。想调投机行为只能换 `--drafter mtp`（但 MTP 更慢）。**
+| 配置 | code | struct | 60K decode |
+|---|---:|---:|---:|
+| **DFlash2 + spec 8（默认）** | 193–214 | 183–195 | **341–342** |
+| DFlash2 + spec 6 | 201–206 | 180–184 | 338–340 |
+| DFlash2 + spec 4 | 175–181 | 159–171 | 286–293 |
+| DFlash2 + spec 0（关投机） | 102.6 | 89.9 | 108.4 |
+| MTP + spec 8 | 161.7 | 212.8 | 193.3 |
+
+**结论：DFlash2 固定 7-token block，`spec 8` 与 `spec 6` 等价，`spec ≤4` 明显更慢，`spec 0` 直接腰斩。**
+MTP 只在散文/结构化略高，code 与长上下文全面落后，且多占 VRAM（slots 4400→4192）→ 保持 `dflash2` + `spec 8`。
 
 ### 5. 无 AVX-512 会警告
 

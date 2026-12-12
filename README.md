@@ -46,7 +46,7 @@
 2. 为什么 12 GB 显存能跑 35B（MoE + 三级存储）
 3. 完整启动参数与逐项解释
 4. **实测数据**（速度表 / 资源占用 / prefill）
-5. **四条调参死路**（cache 3800 崩 / budget 9 被拒 / spec 无效 / 1M 不可行）
+5. **调参死路与实测边界**（cache 上限、budget 9 被拒、`spec ≥6` 才不掉速、kv-resident 反而更慢、1M 不可行）
 6. 上下文能到多少：256K 的边界与 KV 估算公式
 7. **接入 DeepSeek Harness**（provider 冲突、adapter 七方法、图片转换）
 8. **DSH 工具裁剪：259 → 48 个**（`restrict` 的 own/inherited 语义）
