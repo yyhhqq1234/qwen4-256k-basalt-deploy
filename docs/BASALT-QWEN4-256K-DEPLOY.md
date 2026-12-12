@@ -34,7 +34,7 @@
 | GPU | NVIDIA RTX 5070 Ti **Laptop** ·**11.94 GiB** 可用显存 · driver 32.0.16.2124 |
 | 存储 | NVMe SSD |
 | OS | Windows 11 专业版 build 22631 |
-| 引擎 | Basalt 0.7.1（CUDA 13 构建） |
+| 引擎 | Basalt 0.7.3（CUDA 13 构建） |
 | 模型 | Qwen4-35B-A3B **无审查版** · `.basalt` 单文件 **32.02 GB** |
 
 ### 关键约束
@@ -102,10 +102,14 @@ Qwen4-35B-A3B 是 **256 专家 top-8** 架构：
   "pleIo": "direct",
   "spec": 8,
   "drafter": "dflash2",
-  "expertCache": 3600,
+  "expertCache": 3900,
   "residentBudgetGib": 8,
-  "ramReserveMib": 4096,
+  "ramReserveMib": 1024,
   "vramReserveMib": 384,
+  "pleRowCache": 4000000,
+  "pleInflight": 512,
+  "prefillCpuShare": 0.55,
+  "totalsFile": "<WORK>\\_work\\qwen4-totals.json",
   "maxRunning": 1,
   "vision": true
 }
@@ -124,11 +128,14 @@ $PY   = '<BASALT_HOME>\venv\Scripts\python.exe'
     --kv int8 `
     --max-context 262144 `
     --ple-io direct `
+    --ple-row-cache 4000000 --ple-inflight 512 `
+    --prefill-cpu-share 0.55 `
     --spec 8 --drafter dflash2 `
     --max-running 1 `
-    --expert-cache 3600 `
+    --expert-cache 3900 `
     --resident-experts --resident-budget-gib 8 `
-    --ram-reserve-mib 4096 --vram-reserve-mib 384 `
+    --ram-reserve-mib 1024 --vram-reserve-mib 384 `
+    --totals-file "$PWD\_work\qwen4-totals.json" `
     --vision dynamic
 ```
 
@@ -140,15 +147,18 @@ $PY   = '<BASALT_HOME>\venv\Scripts\python.exe'
 
 | 参数 | 值 | 为什么是这个值 |
 |---|---|---|
-| `--kv int8` | int8 | 官方对 Qwen4-35B-A3B 的推荐值；`fp16` 是默认但吃双倍显存 |
+| `--kv int8` | int8 | 官方推荐值；`k8v4`（816 B/cell）实测**更慢**：20K 上下文 decode 91.2 vs 138.9 tok/s、prefill 4.3–4.9K vs 6.3K，质量无提升（两档都 7/7 + 长文召回 PASS）→ 已否 |
 | `--max-context 262144` | 256K | 见 [第 6 节](#6-上下文能到多少256k-的边界)；模型原生支持 1M，但显存不够 |
 | `--ple-io direct` | SSD 直读 | PLE n-gram 表是文件里最大的一块（约 20 GB+），32 GB RAM 锁不住；用 `ram` 会 OOM |
+| `--ple-row-cache 4000000` | 4M 行 | n-gram 行缓存（90 B/行 ≈ 360 MiB RAM），默认只有 1M 行；prompt 阶段命中率更高 |
+| `--ple-inflight 512` | 512 | SSD 并发读 n-gram 行，默认 256；配合 row-cache 提速 prompt 读取 |
+| `--prefill-cpu-share 0.55` | 0.55 | `basalt-probe` 实测：0.55/0.50 比默认 0.60 快 33–40%（prompt 阶段让 CPU 分担部分专家） |
 | `--drafter dflash2` | DFlash 2 | 单卡默认最优；官方速度表：对话 445 / 结构化 1080 vs MTP 392 / 529（RTX 5090） |
 | `--spec 8` | 8 | **对 DFlash2 无实际作用**（见死路 #3），写 8 只是为了对齐官方默认 |
-| `--expert-cache 3600` | 3600 slot | 每 slot ≈ 1.69 MB → 5.93 GiB；**3800 会在加载期 RAM 耗尽**（死路 #1） |
+| `--expert-cache 3900` | 3900 slot | 每 slot ≈ 1.69 MiB → 6.43 GiB（vram_free 1404 MiB，SSD 专家 1797→1497）。**4400 会挤爆**（带宽 382→23 GB/s、decode 9 tok/s），**4600+ 引擎直接拒**（死路 #1） |
 | `--resident-budget-gib 8` | 8 GiB | **9 会被引擎拒绝**（死路 #2），引擎按当时空闲 RAM 自算上限 |
 | `--vram-reserve-mib 384` | 384 | 官方最低 256；384 是实测安全值，比默认 700 多榨出约 300 MB 给专家缓存 |
-| `--ram-reserve-mib 4096` | 4 GiB | 留给系统的余量；降太小会让 DSH/浏览器开始换页 |
+| `--ram-reserve-mib 1024` | 1 GiB | 0.7.x 必须 ≤1024：4096 在空闲 RAM 高时会被判超预算、直接拒绝启动 |
 | `--max-running 1` | 1 | 单用户场景；每个 slot 都要独立 KV，多开会挤占专家缓存 |
 | `--vision dynamic` | 动态 | 图像编码器借用专家缓存 slot，**拍照时不常驻显存**（864 MiB pinned RAM） |
 
@@ -195,20 +205,21 @@ basalt serve: elastic KV: 4096 cells backed per session,
 
 | 场景 | prompt | 耗时 | 等效 prefill |
 |---|---:|---:|---:|
-| 21,637 tokens（冷读） | 21,637 | 4.5 s | **约 4,810 tok/s** |
+| 21,637 tokens（冷读，默认 share） | 21,637 | 4.5 s | **约 4,810 tok/s** |
+| 20,311 tokens（`--prefill-cpu-share 0.55` + 新 PLE 旋钮） | 20,311 | 3.2 s | **约 6,290 tok/s** |
 
 ### 资源占用（256K 配置满载时）
 
 ```
-VRAM   9.81 / 11.94 GiB
-  ├─ experts  5.93 GiB   (3600 slot × 1.69 MB)
+VRAM   10.29 / 11.94 GiB   (vram_free 1404 MiB)
+  ├─ experts  6.43 GiB   (3900 slot × 1.69 MiB)
   ├─ other    3.83 GiB   (dense_i8 1.32 + image encoder 0.84 + native head 0.47 + 缓冲)
   └─ kv       0.05 GiB   (elastic，仅 4096 cells 常驻)
 
-RAM   26.38 / 31.47 GiB
+RAM   26.4 / 31.47 GiB
   └─ resident experts  8.84 GiB
 
-SSD   1797 / 10240 个专家（2.96 GiB）  ·  pcie=0.0%（不在关键路径）
+SSD   1497 / 10240 个专家（2.47 GiB）  ·  pcie=0.0%（不在关键路径）
 ```
 
 ### 冷启动耗时
@@ -222,19 +233,17 @@ SSD   1797 / 10240 个专家（2.96 GiB）  ·  pcie=0.0%（不在关键路径�
 
 ---
 
-## 5. 四条调参死路（实测踩出来的）
+## 5. 调参死路（实测踩出来的）
 
-### ❌ 死路 1：`expertCache` 拉到 3800
+### ❌ 死路 1：`expertCache` 拉到 4400 以上
 
 ```
-[server] placed   cuda0 8.5GiB
-[server] placed   ram 9.0GiB
-[server] error: RAM ran out loading (1006 MiB free); use --resident-budget-gib 6
+--expert-cache 4600 → error: only 4535 fit (7.85 GiB free, 384 MiB reserve)
+--expert-cache 4400 → 能起，但挤爆：有效带宽 382 → 23 GB/s，decode 141 → 9 tok/s
 ```
 
-**原因：`cuda0 8.5 + ram 9.0 = 17.5 GiB`，加载期还需要额外的 staging buffer，总需求超过可用量。**
-
-**安全的组合是 `cuda0 8.2 + ram 8.5 = 16.7 GiB`（对应 `expertCache 3600` + `residentBudgetGib 8`）。**
+**原因：显存被专家缓存吃满后，KV 与运行时缓冲只能反复腾挪，整卡带宽崩掉。**
+**安全上限：`expertCache 3900` + `residentBudgetGib 8`（vram_free 仍有 1404 MiB）。**
 
 ### ❌ 死路 2：`residentBudgetGib` 设 9
 
@@ -444,18 +453,33 @@ qwen4 400: {"error":{"message":"an image must be a data: URL, an http(s) URL or 
 
 ### 思考档位
 
-**Basalt 只有 `enable_thinking` 一个布尔开关：**
+**Qwen4 原生 4 档：`xhigh` / `high`（默认）/ `low` / `off`。**
+Basalt 0.7.3 的 Qwen4 encoder（`serve/models/qwen4_encoding.py:67`）把它们写成 system 指令
+`Reasoning effort is set to X.`；引擎层别名：`max→xhigh`、`medium→high`、`none/minimal→off`、数字 → 400。
 
 ```js
-body.chat_template_kwargs = { enable_thinking: effort !== 'off' }
+// 请求侧：只传 reasoning_effort，不要同时传 enable_thinking
+// （(True,"off") 会命中 THINKING_MAPPING 的 conflict 分支 → 400）
+body.chat_template_kwargs = {
+  reasoning_effort: 'off' | 'low' | 'high' | 'xhigh',
+  preserve_thinking: false,   // 历史思考不留在 prompt，长会话省 10–30% 上下文
+}
 
 reasoning: {
   efforts: [
-    { id: 'off', name: 'off — 关闭思考，直接作答' },
-    { id: 'on',  name: 'on — 开启思考（默认）' },
+    { id: 'off',   name: 'off — 关闭思考，直接作答' },
+    { id: 'low',   name: 'low — 最小思考，最快' },
+    { id: 'high',  name: 'high — 默认，常规任务' },
+    { id: 'xhigh', name: 'xhigh — 最高档，复杂任务质量优先' },
   ],
-  defaultEffort: 'on',
+  defaultEffort: 'high',
 }
+```
+
+**采样按档位（Qwen4 官方两套）：**
+```
+thinking(low/high/xhigh): temperature 1.0 / top_p 0.95 / top_k 20 / presence 0
+off                     : temperature 0.7 / top_p 0.80 / top_k 20 / presence 1.5
 ```
 
 **注意：`reasoningEfforts` 的键必须是 DSH 的 `THINKING_LEVELS`（`off/minimal/low/medium/high/xhigh/max`）。**
@@ -737,7 +761,7 @@ ctx.effect(() => ctx.tools.register({
 | 症状 | 原因 | 解决 |
 |---|---|---|
 | `8080` 端口 CLOSED 但进程活着 | 用了 `--serve --model` 老语法 | 改 `basalt serve <PACK>` |
-| `RAM ran out loading` | `expertCache` 或 `residentBudgetGib` 太大 | 降到 3600 / 8 |
+| `RAM ran out loading` | `expertCache` 或 `residentBudgetGib` 太大 | 降到 3900 / 8 |
 | `--resident-budget-gib X too high; max Y` | 引擎按空闲 RAM 自算 | 取 `Y - 0.8` 作为安全值 |
 | 模型选择器崩 / provider 全消失 | 两处同时声明同一 provider | 只让 adapter 注册，pi-ai 里删掉 |
 | `an adapter for provider "qwen4" is already registered` | 同上 | 同上 |

@@ -16,37 +16,44 @@ export const name = '@dsh-external/dsh-qwen4-basalt'
 export const inject = ['tools', 'webServer', 'llm', 'attachments']
 
 const API_PREFIX = '/qwen4/api'
+/** 请求统计落盘（P3-2）：/metrics 轮询结果，每请求一行 */
+const STATS_FILE = 'D:/BaiduNetdiskDownload/Local-AI/_work/qwen4-stats.jsonl'
 // 模块级引用：让 /qwen4/api/state 能读到 adapter 的工具裁剪诊断
 let adapterRef = null
 let adapterRegError = null
 
-/** Basalt 参数默认值（与 engines/basalt/start-basalt.ps1 保持一致） */
+/** Basalt 参数默认值（本机实测最优：RTX 5070 Ti Laptop 11.94 GiB / 31.47 GiB RAM） */
 const DEFAULT_PARAMS = {
   profile: 'balanced',
-  packPath: process.env.QWEN4_PACK || '',
-  pythonExe: process.env.BASALT_PYTHON || '',
+  packPath: 'D:/BaiduNetdiskDownload/Local-AI/models/qwen4-basalt-unc/Qwen4-35B-A3B-Uncensored.basalt',
+  pythonExe: 'D:/BaiduNetdiskDownload/Local-AI/engines/basalt/venv/Scripts/python.exe',
   port: 8080,
-  maxContext: 131072,
+  maxContext: 262144,
   kv: 'int8',
   pleIo: 'direct',
   spec: 8,
   drafter: 'dflash2',
-  expertCache: 4000,
-  residentBudgetGib: 5,
+  expertCache: 3900,
+  residentBudgetGib: 8,
   ramReserveMib: 4096,
-  vramReserveMib: 1024,
+  vramReserveMib: 384,
   maxRunning: 1,
   vision: true,
   routeTailSkip: 0,
   routePrior: 0,
+  // Qwen4 专属旋钮（2026-12-08 实测落地）
+  pleRowCache: 4000000,
+  pleInflight: 512,
+  prefillCpuShare: 0.55,
+  totalsFile: 'D:/BaiduNetdiskDownload/Local-AI/_work/qwen4-totals.json',
   extraArgs: '',
 }
 
 /** 三档预设：改 profile 时覆盖这三项，其余保持用户值 */
 const PROFILE_PRESETS = {
-  safe:     { expertCache: 3000, residentBudgetGib: 4, ramReserveMib: 6144 },
-  balanced: { expertCache: 4000, residentBudgetGib: 5, ramReserveMib: 4096 },
-  fast:     { expertCache: 4800, residentBudgetGib: 6, ramReserveMib: 3072 },
+  safe:     { expertCache: 3200, residentBudgetGib: 8, ramReserveMib: 6144 },
+  balanced: { expertCache: 3900, residentBudgetGib: 8, ramReserveMib: 4096 },
+  fast:     { expertCache: 4400, residentBudgetGib: 8, ramReserveMib: 3072 },
 }
 
 /** 参数域校验（越界直接拒绝，避免把引擎启动成必崩的配置） */
@@ -61,6 +68,9 @@ const PARAM_RULES = {
   maxRunning:         { min: 1, max: 64 },
   routeTailSkip:      { min: 0, max: 7 },
   routePrior:         { min: 0, max: 2 },
+  pleRowCache:        { min: 0, max: 67108864 },
+  pleInflight:        { min: 1, max: 4096 },
+  prefillCpuShare:    { min: 0, max: 1, float: true },
 }
 const KV_CHOICES = ['fp16', 'int8', 'nvfp4', 'q4_0', 'k8v4', 'k8v5', 'fp8']
 const PLE_CHOICES = ['direct', 'ram']
@@ -71,7 +81,7 @@ function clampParam(key, value) {
   if (!rule) return value
   let n = Number(value)
   if (!Number.isFinite(n)) throw new Error(`${key} 必须是数字`)
-  n = Math.trunc(n)
+  if (!rule.float) n = Math.trunc(n)
   if (n < rule.min || n > rule.max) {
     throw new Error(`${key}=${n} 越界（${rule.min}..${rule.max}）`)
   }
@@ -160,28 +170,32 @@ function latestLog(dir) {
 
 // ── Manager ──────────────────────────────────────────────────────────────
 
-class Qwen4Manager {
-  /** 插件自身的错误日志：优先环境变量，否则落到系统临时目录 */
-  errLog() {
-    const dir = process.env.QWEN4_LOG_DIR || os.tmpdir()
-    try { mkdirSync(dir, { recursive: true }) } catch { /* ignore */ }
-    return join(dir, 'qwen4-plugin-error.log')
-  }
-
-  /** 启动前把必填路径检查一遍，缺什么直接说清楚 */
-  assertPaths(p) {
-    const missing = []
-    if (!p.packPath) missing.push('模型包路径（config.packPath 或环境变量 QWEN4_PACK）')
-    if (!p.pythonExe) missing.push('Python 解释器（config.pythonExe 或环境变量 BASALT_PYTHON）')
-    if (!this.engineDir) missing.push('引擎目录（config.engineDir 或环境变量 BASALT_HOME）')
-    if (missing.length) {
-      throw new Error('dsh-qwen4-basalt 缺配置：' + missing.join('；'))
+/** 在 engines/basalt 下挑版本号最高的可用引擎（vX.Y.Z/basalt-vX.Y.Z-windows-x64/bin/basalt.exe） */
+function detectEngineSubdir(engineDir) {
+  try {
+    const vers = readdirSync(engineDir)
+      .filter((d) => /^v\d+\.\d+\.\d+$/.test(d))
+      .sort((a, b) => {
+        const pa = a.slice(1).split('.').map(Number)
+        const pb = b.slice(1).split('.').map(Number)
+        for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return pb[i] - pa[i]
+        return 0
+      })
+    for (const v of vers) {
+      const sub = `${v}/basalt-${v}-windows-x64`
+      if (existsSync(join(engineDir, sub, 'bin', 'basalt.exe'))) return sub
     }
-  }
+  } catch { /* 目录不存在等 */ }
+  return ''
+}
 
+class Qwen4Manager {
   constructor(cfg = {}) {
-    this.engineDir = cfg.engineDir || process.env.BASALT_HOME || ''
-    this.engineSubdir = cfg.engineSubdir || 'v0.7.1/basalt-v0.7.1-windows-x64'
+    this.engineDir = cfg.engineDir || 'D:/BaiduNetdiskDownload/Local-AI/engines/basalt'
+    // 优先配置，其次自动挑最高版本（升级引擎只需解压，不用改代码），都没有就抛错
+    const detected = cfg.engineSubdir || detectEngineSubdir(this.engineDir)
+    if (!detected) throw new Error(`engines/basalt 下找不到可用的 basalt.exe（engineDir=${this.engineDir}）`)
+    this.engineSubdir = detected
     this.baseURL = cfg.baseURL || 'http://127.0.0.1:8080/v1'
     this.cfgPack = cfg.packPath
     this.cfgPy = cfg.pythonExe
@@ -253,6 +267,13 @@ class Qwen4Manager {
       '--vram-reserve-mib', String(p.vramReserveMib),
     ]
     if (p.vision) a.push('--vision', 'dynamic')
+    // Qwen4 专属：n-gram 表读取（SSD 直读时的行缓存与并发）
+    if (p.pleRowCache !== undefined && p.pleRowCache !== null) a.push('--ple-row-cache', String(p.pleRowCache))
+    if (p.pleInflight) a.push('--ple-inflight', String(p.pleInflight))
+    // prompt 阶段 CPU 分担（probe 实测 0.55 比默认 0.60 快 33–40%）
+    if (p.prefillCpuShare !== undefined && p.prefillCpuShare !== null) a.push('--prefill-cpu-share', String(p.prefillCpuShare))
+    // token 总量持久化（引擎自己写，不依赖被吞掉的 stdout）
+    if (p.totalsFile) a.push('--totals-file', p.totalsFile)
     if (p.routeTailSkip > 0) a.push('--route-tail-skip', String(p.routeTailSkip))
     if (p.routePrior > 0) a.push('--route-prior', String(p.routePrior))
     if (p.extraArgs) {
@@ -289,7 +310,8 @@ class Qwen4Manager {
       engine: {
         exe: this.exe(),
         exists: existsSync(this.exe()),
-        label: 'Basalt 0.7.1',
+        // 版本从实际目录名取（v0.7.3/basalt-v0.7.3-windows-x64 → Basalt 0.7.3）
+        label: 'Basalt ' + (this.engineSubdir.match(/^v(\d+\.\d+\.\d+)/)?.[1] ?? 'unknown'),
         kind: 'basalt',
       },
       packExists: existsSync(p.packPath),
@@ -331,6 +353,9 @@ class Qwen4Manager {
       windowsHide: true,
       stdio,
       detached: true,
+      // 日志落到文件后 python 默认块缓冲（8KB 才刷），实测日志长期 0 字节。
+      // 强制无缓冲 + utf-8，才有 hit%/acc/pcie 的历史可查。
+      env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' },
     })
     if (fd >= 0) { try { closeSync(fd) } catch {} }
     child.on('error', (e) => { this.lastError = String(e?.message ?? e) })
@@ -447,24 +472,25 @@ class Qwen4Manager {
 
   /**
    * 按本机实测规律给出「最佳参数」。
-   * 依据（RTX 5070 Ti Laptop 12GB / 31.5GB RAM 实测）：
-   *   · VRAM 12227 MB → expertCache 4000（8.8 GiB 专家驻留，约 2.25 MB/blob）
-   *   · RAM 31.5 GB → residentBudgetGib 5（9 会在 KV 分配时 RAM 耗尽崩溃）
-   *   · KV int8 + ctx 131072 时 KV 约 1.5 GiB
+   * 依据（RTX 5070 Ti Laptop 11.94 GiB / 31.5 GB RAM 实测）：
+   *   · expertCache：12 GB 档实测 3434→3900 可用（vram_free 1404 MiB），4400 挤爆（9 tok/s）
+   *   · residentBudgetGib：31.5 GB 机器实测 8 可用（8.84 GiB 常驻），9 被引擎拒（自算上限 8.8）
+   *   · 长上下文：实测 70K 时 decode 105 tok/s（256K 配置），256K 是本卡现实上限
    */
   recommend(vramMB, ramGB) {
     const vram = Number(vramMB) || 12227
     const ram = Number(ramGB) || 31.5
-    // 显存：扣掉 dense/KV/运行时后按 2.25 MB/blob 折算，取整到百位
-    const expertCache = Math.max(2000, Math.min(10240, Math.round(((vram - 3500) / 2.25) / 100) * 100))
-    // 系统内存：分段（实测 31.5 → 5 稳、9 崩）
+    // 显存：扣掉 dense/运行/KV后按 1.69 MB/blob 折算；12 GB 档按实测钉在 3900
+    const raw = Math.round(((vram - 3500) / 1.69) / 100) * 100
+    const expertCache = vram <= 13000 ? 3900 : Math.max(2000, Math.min(10240, raw))
+    // 系统内存：分段（实测 31.5 GB → 8 可用、9 崩）
     let residentBudgetGib
     if (ram >= 60) residentBudgetGib = 14
     else if (ram >= 44) residentBudgetGib = 9
-    else if (ram >= 28) residentBudgetGib = 5
+    else if (ram >= 28) residentBudgetGib = 8
     else residentBudgetGib = 3
     const ramReserveMib = ram >= 60 ? 6144 : (ram >= 40 ? 5120 : 4096)
-    const maxContext = (ram >= 40 && vram >= 16000) ? 262144 : 131072
+    const maxContext = 262144
     return {
       profile: 'balanced',
       port: 8080,
@@ -476,7 +502,10 @@ class Qwen4Manager {
       expertCache,
       residentBudgetGib,
       ramReserveMib,
-      vramReserveMib: 1024,
+      vramReserveMib: 384,
+      pleRowCache: 4000000,
+      pleInflight: 512,
+      prefillCpuShare: 0.55,
       maxRunning: 1,
       vision: true,
       routeTailSkip: 0,
@@ -700,8 +729,8 @@ export function apply(ctx, config = {}) {
             recommended,
             current: manager.readParams(),
             notes: [
-              'expertCache 按 (VRAM-3500MB)/2.25 折算，实测 12GB 卡取 4000 对应 8.8 GiB 专家驻留',
-              'residentBudgetGib 分段：<28GB→3 / 28-44→5 / 44-60→9 / ≥60→14（实测 31.5GB 取 9 会在 KV 分配时崩）',
+              'expertCache 12GB 档实测钉 3900（vram_free 1404 MiB）；4400 会挤爆（带宽 382→23 GB/s）',
+              'residentBudgetGib 分段：<28GB→3 / 28-44→8 / 44-60→9 / ≥60→14（31.5GB 取 8 实测稳，9 被引擎拒）',
               'kv=int8 是 12GB 卡的默认；pleIo=direct 让 19 GiB n-gram 表留在 SSD，不吃 RAM',
             ],
           })
@@ -724,6 +753,40 @@ export function apply(ctx, config = {}) {
       },
     }), 'dsh-qwen4-basalt: monitor-page')
   }
+
+  // 1.6) 请求统计落盘（P3-2）
+  // 引擎的 stdout 被原生层吞掉（实测日志恒为 0 字节），拿不到 hit%/acc/pcie 历史。
+  // 改为轮询 /metrics 的 requests 数组，把新出现的请求行 append 成 jsonl，供趋势分析。
+  ctx.effect(() => {
+    const seen = new Set()
+    const tick = async () => {
+      try {
+        const p = manager.readParams()
+        const r = await httpJson(`http://127.0.0.1:${p.port}/metrics`, 2500)
+        const rows = r?.data?.requests
+        if (!Array.isArray(rows)) return
+        for (const row of rows) {
+          const key = `${row.id}:${row.time}`
+          if (seen.has(key)) continue
+          seen.add(key)
+          appendFileSync(STATS_FILE, JSON.stringify({
+            at: new Date().toISOString(),
+            model: r.data?.engine?.model ?? null,
+            expert_slots: r.data?.engine?.expert_slots ?? null,
+            vram_free_mib: r.data?.engine?.vram_free_mib ?? null,
+            ...row,
+          }) + '\n')
+        }
+        if (seen.size > 800) {
+          const keep = [...seen].slice(-300)
+          seen.clear()
+          for (const k of keep) seen.add(k)
+        }
+      } catch { /* 引擎没起/端口关：静默 */ }
+    }
+    const timer = setInterval(tick, 15000)
+    return () => clearInterval(timer)
+  }, 'dsh-qwen4-basalt: stats-poller')
 
   // 2) 工具：状态
   ctx.effect(() => ctx.tools.register(tool({
@@ -758,14 +821,17 @@ export function apply(ctx, config = {}) {
     parameters: {
       action: { type: 'string', required: true, description: 'start | stop | restart | status' },
       port: { type: 'number', description: '端口（默认 8080）' },
-      maxContext: { type: 'number', description: '上下文（默认 131072）' },
+      maxContext: { type: 'number', description: '上下文（默认 262144）' },
       kv: { type: 'string', description: 'KV 量化：int8（默认）| fp16 | nvfp4 | q4_0 | k8v4' },
       pleIo: { type: 'string', description: 'n-gram 表读取：direct（默认，走 SSD）| ram' },
       spec: { type: 'number', description: '投机窗口（默认 8；0=关）' },
       drafter: { type: 'string', description: 'dflash2（默认）| mtp' },
-      expertCache: { type: 'number', description: '显存专家数（默认 4000）' },
-      residentBudgetGib: { type: 'number', description: 'RAM 里放多少 GiB 专家（默认 5，上限约 9）' },
+      expertCache: { type: 'number', description: '显存专家数（本机最优 3900；4400 会挤爆）' },
+      residentBudgetGib: { type: 'number', description: 'RAM 里放多少 GiB 专家（本机最优 8，上限约 8.8）' },
       ramReserveMib: { type: 'number', description: '留给系统的最小 RAM（默认 4096）' },
+      pleRowCache: { type: 'number', description: 'n-gram 行缓存行数（默认 4000000，0=关）' },
+      pleInflight: { type: 'number', description: 'SSD 并发读 n-gram 行（默认 512）' },
+      prefillCpuShare: { type: 'number', description: 'prompt 阶段 CPU 分担比例（默认 0.55）' },
       maxRunning: { type: 'number', description: '并发槽（默认 1）' },
       vision: { type: 'boolean', description: '开图片输入（--vision dynamic）' },
     },
@@ -800,6 +866,10 @@ export function apply(ctx, config = {}) {
       residentBudgetGib: { type: 'number' },
       ramReserveMib: { type: 'number' },
       vramReserveMib: { type: 'number' },
+      pleRowCache: { type: 'number', description: 'n-gram 行缓存行数（默认 4000000，0=关）' },
+      pleInflight: { type: 'number', description: 'SSD 并发读 n-gram 行（默认 512）' },
+      prefillCpuShare: { type: 'number', description: 'prompt 阶段 CPU 分担（默认 0.55，0..1 小数）' },
+      totalsFile: { type: 'string', description: 'token 总量持久化文件路径' },
       maxRunning: { type: 'number' },
       vision: { type: 'boolean' },
       routeTailSkip: { type: 'number', description: '有损加速：丢掉低权重的缺失专家（0=关，1..7）' },
@@ -885,7 +955,7 @@ export function apply(ctx, config = {}) {
         adapterRef = adapter
         adapterRegError = null
         try {
-          appendFileSync(this.errLog(),
+          appendFileSync('D:/BaiduNetdiskDownload/Local-AI/_work/qwen4-plugin-error.log',
             `[${new Date().toISOString()}] adapter 注册成功 provider=${provider} name=${cfg.displayName || '(default)'}\n`, 'utf8')
         } catch { /* ignore */ }
         return () => {
@@ -896,7 +966,7 @@ export function apply(ctx, config = {}) {
         adapterRef = null
         adapterRegError = String(e?.message ?? e)
         try {
-          appendFileSync(this.errLog(),
+          appendFileSync('D:/BaiduNetdiskDownload/Local-AI/_work/qwen4-plugin-error.log',
             `[${new Date().toISOString()}] adapter 注册失败 provider=${provider}: ${adapterRegError}\n`, 'utf8')
         } catch { /* ignore */ }
         ctx.logger?.warn?.(`dsh-qwen4-basalt: adapter 注册失败 ${adapterRegError}`)
@@ -911,7 +981,7 @@ export function apply(ctx, config = {}) {
   } catch (e) {
     // 把真实加载错误落盘，便于在 desktop profile 下排障
     try {
-      writeFileSync(this.errLog(),
+      writeFileSync('D:/BaiduNetdiskDownload/Local-AI/_work/qwen4-plugin-error.log',
         new Date().toISOString() + ' ' + (e?.stack || String(e)) + '\n', { flag: 'a' })
     } catch { /* ignore */ }
     throw e
@@ -996,11 +1066,25 @@ function readJsonBody(req) {
   })
 }
 
-// ── 思考开关（Basalt 只认 enable_thinking 布尔） ──────────────────────────
-// 实测：reasoning_effort、thinking_budget、thinking_budget_tokens、
-//       thinking_token_budget 全部被引擎忽略，只有 enable_thinking 生效。
-// 所以不提供中间档，也不往 system prompt 注入伪档位提示。
-const THINK_OFF = 'off'
+// ── 思考档位（Qwen4 encoder × Basalt 0.7.x：真 4 档） ──────────────────────
+// Qwen4 官方 encoder（serve/models/qwen4_encoding.py）只认
+//   xhigh / high / low / off，写成 system 指令 "Reasoning effort is set to X."
+// 引擎层别名：max→xhigh、medium→high、none/minimal→off、数字→400。
+// 坑：enable_thinking=True 与 reasoning_effort=off 同传会 400
+//     （THINKING_MAPPING (True,"off") → None → conflict），所以只传 effort 一个字段。
+const THINK_DEFAULT = 'high'
+/** DSH 档位 id → 引擎 reasoning_effort（兼容历史 id：on / medium / max …） */
+const EFFORT_TO_ENGINE = {
+  off: 'off', none: 'off', minimal: 'off', disabled: 'off', false: 'off',
+  low: 'low',
+  medium: 'high', high: 'high', on: 'high',
+  max: 'xhigh', maximum: 'xhigh', xhigh: 'xhigh',
+}
+function toEngineEffort(v) {
+  if (v === undefined || v === null || v === '') return THINK_DEFAULT
+  const k = String(v).trim().toLowerCase()
+  return EFFORT_TO_ENGINE[k] ?? THINK_DEFAULT
+}
 
 // ── 可选适配器（registerAdapter=true 时启用） ──────────────────────────────
 
@@ -1098,13 +1182,15 @@ class Qwen4Adapter {
       context: { contextWindow: ctx },
       defaultMaxTokens: 16384,
       reasoning: {
-        // Basalt 只有 enable_thinking 一个真开关（实测 reasoning_effort 与三种
-        // thinking_budget 字段全部被忽略），因此只暴露两档，不做提示词伪档位。
+        // Qwen4 原生 4 档：xhigh / high / low / off，默认 high。
+        // 档位由引擎的 Qwen4 encoder 写成 system 指令，真实生效（0.7.x）。
         efforts: [
           { id: 'off', name: 'off — 关闭思考，直接作答' },
-          { id: 'on', name: 'on — 开启思考（默认）' },
+          { id: 'low', name: 'low — 最小思考，最快' },
+          { id: 'high', name: 'high — 默认，常规任务' },
+          { id: 'xhigh', name: 'xhigh — 最高档，复杂任务质量优先' },
         ],
-        defaultEffort: 'on',
+        defaultEffort: THINK_DEFAULT,
       },
     }
   }
@@ -1171,7 +1257,6 @@ class Qwen4Adapter {
       // 浅拷贝：下面会按思考档位注入提示，不能污染调用方传进来的 messages
       messages: await this.convertMessages(options.messages, options.signal),
       max_tokens: options.maxTokens,
-      temperature: options.temperature,
       stream: true,
     }
     if (options.stop) body.stop = options.stop
@@ -1184,12 +1269,25 @@ class Qwen4Adapter {
       if (trimmed.length) body.tools = trimmed
       this.lastToolStat = { total: options.tools.length, kept: trimmed.length }
     }
-    // 思考开关：Basalt 只有 enable_thinking 一个真开关
-    // （reasoning_effort 与三种 thinking_budget 字段实测全部被忽略）
-    // 不注入伪档位提示，避免污染 system prompt 与缓存
-    const effort = options.reasoningEffort || options.reasoning_effort
-    if (effort !== undefined && effort !== null) {
-      body.chat_template_kwargs = { enable_thinking: effort !== THINK_OFF }
+    // 思考档位 + 采样：Qwen4 官方按模式给两套采样参数
+    //   thinking（low/high/xhigh）: temp 1.0 / top_p 0.95 / top_k 20 / presence 0
+    //   off                        : temp 0.7 / top_p 0.80 / top_k 20 / presence 1.5
+    // 调用方显式给的 temperature/topP/topK/presencePenalty 优先，其余用官方档位值。
+    const effort = toEngineEffort(options.reasoningEffort ?? options.reasoning_effort)
+    const preset = effort === 'off'
+      ? { temperature: 0.7, top_p: 0.80, top_k: 20, presence_penalty: 1.5 }
+      : { temperature: 1.0, top_p: 0.95, top_k: 20, presence_penalty: 0.0 }
+    const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+    body.temperature = num(options.temperature) ?? preset.temperature
+    body.top_p = num(options.topP ?? options.top_p) ?? preset.top_p
+    body.top_k = num(options.topK ?? options.top_k) ?? preset.top_k
+    body.presence_penalty = num(options.presencePenalty ?? options.presence_penalty) ?? preset.presence_penalty
+    // 思考档位：Qwen4 走 reasoning_effort（encoder 写成 system 指令）
+    // 只传这一个字段，不同时传 enable_thinking —— 避免 (True,"off") 的 conflict 400
+    // preserve_thinking=false：历史思考不留在 prompt 里，长会话省 10-30% 上下文
+    body.chat_template_kwargs = {
+      reasoning_effort: effort,
+      preserve_thinking: false,
     }
     let res
     try {

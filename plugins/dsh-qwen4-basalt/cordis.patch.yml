@@ -6,14 +6,10 @@
     - id: dsh-qwen4-basalt
       name: '@dsh-external/dsh-qwen4-basalt'
       config:
-        # 三处路径从环境变量取，避免把本机路径写进仓库：
-        #   BASALT_HOME    引擎解压目录（含 bin/basalt.exe 与 venv/）
-        #   BASALT_PYTHON  引擎自带 Python（BASALT_HOME/venv/Scripts/python.exe）
-        #   QWEN4_PACK     .basalt 模型文件完整路径
-        engineDir: !!js process.env.BASALT_HOME ?? ""
-        engineSubdir: 'v0.7.1/basalt-v0.7.1-windows-x64'
-        pythonExe: !!js process.env.BASALT_PYTHON ?? ""
-        packPath: !!js process.env.QWEN4_PACK ?? ""
+        engineDir: 'D:/BaiduNetdiskDownload/Local-AI/engines/basalt'
+        engineSubdir: 'v0.7.3/basalt-v0.7.3-windows-x64'
+        pythonExe: 'D:/BaiduNetdiskDownload/Local-AI/engines/basalt/venv/Scripts/python.exe'
+        packPath: 'D:/BaiduNetdiskDownload/Local-AI/models/qwen4-basalt-unc/Qwen4-35B-A3B-Uncensored.basalt'
         baseURL: 'http://127.0.0.1:8080/v1'
         displayName: 'Qwen4-35B (工具精简·省上下文)'
         registerAdapter: true

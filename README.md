@@ -15,7 +15,7 @@
 | 模型 | Qwen4-35B-A3B（无审查版）· `.basalt` 单文件 **32.02 GB** |
 | 显卡 | RTX 5070 Ti **Laptop** ·**11.94 GiB** |
 | 内存 | 32 GB DDR5-5600（可用 31.47 GiB） |
-| 引擎 | Basalt 0.7.1（CUDA 13） |
+| 引擎 | Basalt **0.7.3**（CUDA 13） |
 | **上下文** | **262,144（256K）** |
 | **decode** | **141 / 154 / 145 / 105 tok/s** @ 2K / 10K / 30K / 70K context |
 | 冷启动 | 约 20–30 秒 |
@@ -25,9 +25,11 @@
 
 ```
 --max-context     262144     # 256K
---expert-cache    3600       # ≈ 5.93 GiB VRAM 专家
+--expert-cache    3900       # ≈ 6.43 GiB VRAM 专家（4400 会挤爆）
 --resident-budget-gib 8      # ≈ 8.84 GiB RAM 专家（9 会被引擎拒绝）
+--ram-reserve-mib 1024       # 0.7.x 必须 ≤1024，4096 会被判超预算
 --vram-reserve-mib 384       # 默认 700 太保守
+--ple-row-cache 4000000 --ple-inflight 512 --prefill-cpu-share 0.55
 ```
 
 ---
@@ -86,8 +88,9 @@ pwsh -File scripts/start-256k.ps1
     --host 127.0.0.1 --port 8080 `
     --kv int8 --max-context 262144 --ple-io direct `
     --spec 8 --drafter dflash2 --max-running 1 `
-    --expert-cache 3600 --resident-experts --resident-budget-gib 8 `
-    --ram-reserve-mib 4096 --vram-reserve-mib 384 `
+    --expert-cache 3900 --resident-experts --resident-budget-gib 8 `
+    --ram-reserve-mib 1024 --vram-reserve-mib 384 `
+    --ple-row-cache 4000000 --ple-inflight 512 --prefill-cpu-share 0.55 `
     --vision dynamic
 ```
 
@@ -128,15 +131,15 @@ Get-Content <logfile> | Select-String '\[server\] s1 done'
 **资源占用：**
 
 ```
-VRAM   9.81 / 11.94 GiB
-  ├─ experts  5.93 GiB   (3600 slot × 1.69 MB)
+VRAM  10.29 / 11.94 GiB（vram_free 1404 MiB）
+  ├─ experts  6.43 GiB   (3900 slot × 1.69 MiB)
   ├─ other    3.83 GiB   (dense_i8 1.32 + image encoder 0.84 + head 0.47 + 缓冲)
   └─ kv       0.05 GiB   (elastic，仅 4096 cells 常驻)
 
 RAM   26.38 / 31.47 GiB
   └─ resident experts  8.84 GiB
 
-SSD   1797 / 10240 个专家（2.96 GiB）· pcie=0.0%（不在关键路径）
+SSD   1497 / 10240 个专家（2.47 GiB）· pcie=0.0%（不在关键路径）
 ```
 
 ---
